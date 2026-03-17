@@ -6,458 +6,228 @@ import Navbar from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Monitor, Users, Clock, PlayCircle, CheckCircle2 } from "lucide-react";
+import { ColumnDef } from "@tanstack/react-table";
 
-import {
-  type Column,
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  type SortingState,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronsUpDown, Users, Clock, PlayCircle, CheckCircle2, Monitor } from "lucide-react";
-import * as React from "react";
+import { api, isLoggedIn, clearSession } from "@/lib/api";
+import { QueueEntry } from "@/lib/types";
+import { useDataTable, DataTable, SortableHeader } from "@/components/data-table";
 
-// --- SHADCN BLOCK START: Data Table Column Header ---
-type DataTableColumnHeaderProps<TData, TValue> = {
-  column: Column<TData, TValue>;
-  title: string;
-};
-
-const DataTableColumnHeader = <TData, TValue>({
-  column,
-  title,
-}: DataTableColumnHeaderProps<TData, TValue>) => {
-  const canSort = column.getCanSort();
-  const sorted = column.getIsSorted();
-
-  if (!canSort) {
-    return (
-      <span className="flex h-8 items-center text-xs font-medium text-foreground sm:text-sm">
-        {title}
-      </span>
-    );
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="flex h-8 items-center gap-2 px-0 text-xs font-medium text-foreground sm:text-sm"
-      onClick={() => column.toggleSorting(sorted === "asc")}
-    >
-      <span>{title}</span>
-      {sorted === "desc" ? (
-        <ArrowDown className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : sorted === "asc" ? (
-        <ArrowUp className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : (
-        <ChevronsUpDown className="h-3 w-3 opacity-50 sm:h-4 sm:w-4" />
-      )}
-    </Button>
-  );
-};
-// --- SHADCN BLOCK END ---
-
-type UseDataTableOptions<TData> = {
-  data: Array<TData>;
-  columns: Array<ColumnDef<TData, unknown>>;
-  getRowId?: (row: TData) => string;
-  initialSorting?: SortingState;
-};
-
-export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
-  const { data, columns, getRowId, initialSorting = [] } = options;
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
-
-  const table = useReactTable({
-    data,
-    columns,
-    getRowId,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
-
-  return { table, sorting, setSorting };
-}
-
-export default function Queue() {
-  const [data, setData] = useState<any[]>([]);
+export default function ReceptionistQueue() {
+  const [data, setData] = useState<QueueEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [dateQuery, setDateQuery] = useState("");
   const [openEdit, setOpenEdit] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState("");
-  const [editId, setEditId] = useState<any>(null);
+  const [editId, setEditId] = useState<number | null>(null);
   const [currentStatus, setCurrentStatus] = useState("");
   const router = useRouter();
 
-  // Default to today's date
+
   useEffect(() => {
-    const today = new Date().toISOString().split("T")[0];
-    setDateQuery(today);
+    setDateQuery(new Date().toISOString().split("T")[0]);
   }, []);
 
-  // Auto-fetch when date is set
+
   useEffect(() => {
-    if (dateQuery) {
-      fetchList();
-    }
+    if (dateQuery) fetchList();
   }, [dateQuery]);
 
   const fetchList = async () => {
-    if (!dateQuery) return;
+    if (!isLoggedIn()) {
+      clearSession();
+      return router.push("/login");
+    }
+
     setLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      if (!token || token === "undefined" || token === "null") {
-        localStorage.removeItem("token");
-        return router.push("/login");
-      }
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/queue?date=${dateQuery}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const json = await res.json();
-      if (res.ok) {
-        const list = json.data || json.result || json || [];
-        setData(Array.isArray(list) ? list : []);
-      } else {
-        window.alert(json.error || "Failed to fetch queue");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    const { ok, data: list } = await api.get<QueueEntry[]>(`/queue?date=${dateQuery}`);
+    
+    if (ok) {
+      const normalized = (Array.isArray(list) ? list : []).map(item => ({
+        ...item,
+        status: (item.status?.replace("_", "-") || item.status) as any
+      }));
+      setData(normalized);
+    } else {
+      alert("Could not load the queue. Please check your connection.");
     }
     setLoading(false);
   };
 
-  const openEditDialog = (item: any) => {
-    setEditId(item.id);
-    setCurrentStatus(item.status);
-    setSelectedStatus("");
-    setOpenEdit(true);
-  };
-
-  // Valid transitions per API spec:
-  // waiting -> in-progress | skipped
-  // in_progress -> done
-  const getValidTransitions = (status: string) => {
-    if (status === "waiting") return ["in-progress", "skipped"];
-    if (status === "in_progress") return ["done"];
-    return [];
-  };
-
-  const handleUpdateStatus = async (e: any) => {
+  const handleUpdateStatus = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStatus) return window.alert("Please select a status.");
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/queue/${editId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ status: selectedStatus }),
-      });
-      if (res.ok) {
-        setOpenEdit(false);
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to update status");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    if (!selectedStatus || !editId) return;
+
+    const { ok, error } = await api.patch(`/queue/${editId}`, { status: selectedStatus });
+    if (ok) {
+      setOpenEdit(false);
+      fetchList();
+    } else {
+      alert(error || "Failed to update patient status.");
     }
   };
 
-  const getStats = () => {
-    const stats = { total: 0, waiting: 0, inProgress: 0, completed: 0 };
-    data.forEach(item => {
-      stats.total++;
-      if (item.status === "waiting") stats.waiting++;
-      else if (item.status === "in_progress") stats.inProgress++;
-      else if (item.status === "done" || item.status === "skipped") stats.completed++;
-    });
-    return stats;
+  const stats = {
+    total: data.length,
+    waiting: data.filter(i => i.status === "waiting").length,
+    active: data.filter(i => i.status === "in-progress").length,
+    done: data.filter(i => i.status === "done" || i.status === "skipped").length
   };
 
-  const stats = getStats();
-
-  const columns: ColumnDef<any>[] = [
+  const columns: ColumnDef<QueueEntry>[] = [
     {
       accessorKey: "tokenNumber",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Token #" />,
-      cell: ({ row }) => <span className="font-bold text-lg">{row.getValue("tokenNumber")}</span>,
-      enableSorting: true,
+      header: ({ column }) => <SortableHeader column={column} title="Token" />,
+      cell: ({ row }) => <span className="font-bold text-base">{row.original.tokenNumber}</span>,
     },
     {
-      accessorKey: "appointment.patient.name",
-      id: "patientName", // Custom ID needed when using dot notation in accessorKey sometimes, but usually fine
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Patient Name" />,
-      cell: ({ row }) => {
-        const appointment: any = row.original.appointment;
-        return <div className="font-medium whitespace-nowrap">{appointment?.patient?.name || "N/A"}</div>;
-      },
-      enableSorting: true,
+      id: "patientName",
+      header: ({ column }) => <SortableHeader column={column} title="Patient" />,
+      cell: ({ row }) => <div className="font-medium">{row.original.appointment?.patient?.name || "N/A"}</div>,
     },
     {
-      accessorKey: "appointment.patient.phone",
-      id: "patientPhone",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Phone" />,
-      cell: ({ row }) => {
-        const appointment: any = row.original.appointment;
-        return <span className="text-sm tabular-nums whitespace-nowrap">{appointment?.patient?.phone || "N/A"}</span>;
-      },
-      enableSorting: false,
-    },
-    {
-      accessorKey: "appointmentId",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Appt. ID" />,
-      cell: ({ row }) => <span className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">{row.getValue("appointmentId")}</span>,
-      enableSorting: false,
+      id: "phone",
+      header: "Contact",
+      cell: ({ row }) => <span className="text-muted-foreground">{row.original.appointment?.patient?.phone || "—"}</span>,
     },
     {
       accessorKey: "status",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+      header: ({ column }) => <SortableHeader column={column} title="Status" />,
       cell: ({ row }) => {
-        const status = row.getValue("status") as string;
-        let variant: "default" | "secondary" | "destructive" | "outline" = "outline";
-        if (status === "waiting") variant = "secondary";
-        if (status === "in_progress") variant = "default";
-        if (status === "done") variant = "outline"; 
-        
+        const s = row.original.status;
         return (
-          <Badge variant={variant} className="uppercase whitespace-nowrap">
-            {status.replace("_", " ")}
+          <Badge variant={s === "in-progress" ? "default" : s === "waiting" ? "secondary" : "outline"} className="capitalize">
+            {s.replace("-", " ")}
           </Badge>
         );
       },
-      enableSorting: true,
     },
     {
       id: "actions",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Actions" />,
+      header: "Manage",
       cell: ({ row }) => {
         const item = row.original;
+        if (item.status === "done" || item.status === "skipped") return <span className="text-xs text-slate-400">Finalized</span>;
+        
         return (
-          <div className="flex gap-2">
-            {getValidTransitions(item.status).length > 0 ? (
-              <Button variant="outline" size="sm" onClick={() => openEditDialog(item)}>
-                Update Status
-              </Button>
-            ) : (
-              <span className="text-xs text-muted-foreground">No actions</span>
-            )}
-          </div>
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={() => {
+              setEditId(item.id);
+              setCurrentStatus(item.status);
+              setSelectedStatus("");
+              setOpenEdit(true);
+            }}
+          >
+            Update
+          </Button>
         );
       },
-      enableSorting: false,
-    },
+    }
   ];
 
-  const { table } = useDataTable({
-    data: data,
-    columns,
-    getRowId: (row) => row.id?.toString(),
-    initialSorting: [{ id: "tokenNumber", desc: false }] 
-  });
+  const { table } = useDataTable({ data, columns, defaultSort: [{ id: "tokenNumber", desc: false }] });
 
   return (
-    <div>
+    <div className="min-h-screen bg-slate-50/30 pb-20">
       <Navbar />
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl pb-24">
-        
-        {/* HEADER & STATISTICS */}
-        <div className="mb-8 mt-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div>
-              <h1 className="text-3xl font-bold tracking-tight">Queue Management</h1>
-              <p className="text-muted-foreground mt-1">Real-time floor management for receptionist staff.</p>
-            </div>
-            <div className="flex gap-4 items-center">
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => window.open("/tv", "_blank")}
-                className="gap-2 bg-neutral-900 text-white hover:bg-neutral-800"
-              >
-                <Monitor className="w-4 h-4" />
-                Launch TV Display
-              </Button>
-              <form
-                onSubmit={(e) => { e.preventDefault(); fetchList(); }}
-                className="flex gap-2 items-center bg-card p-2 rounded-lg border shadow-sm"
-              >
-                <Input
-                  type="date"
-                  value={dateQuery}
-                  onChange={(e) => setDateQuery(e.target.value)}
-                  className="w-40 border-none shadow-none focus-visible:ring-0"
-                />
-                <Button type="submit" size="sm">Refresh List</Button>
-              </form>
-            </div>
+      <div className="container mx-auto px-4 max-w-6xl">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+          <div>
+            <h1 className="text-2xl font-bold">Queue Dashboard</h1>
+            <p className="text-sm text-slate-500">Managing patient flow for {dateQuery}</p>
           </div>
-
-          <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-            <Card className="p-4 border shadow-sm flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                <Users className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Total Queue</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.total}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-yellow-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-yellow-600 mb-1">
-                <Clock className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Waiting</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.waiting}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-blue-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-blue-600 mb-1">
-                <PlayCircle className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">In Progress</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.inProgress}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-green-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-green-600 mb-1">
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Completed</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.completed}</div>
-            </Card>
+          <div className="flex items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => window.open("/tv", "_blank")} className="gap-2">
+              <Monitor className="w-4 h-4" /> TV Mode
+            </Button>
+            <div className="flex bg-white border rounded-lg p-1 shadow-sm">
+              <Input 
+                type="date" 
+                value={dateQuery} 
+                onChange={(e) => setDateQuery(e.target.value)} 
+                className="border-none shadow-none focus-visible:ring-0 h-8 w-36"
+              />
+              <Button size="sm" onClick={fetchList} className="h-8">Refresh</Button>
+            </div>
           </div>
         </div>
 
-        <div className="w-full overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <StatCard icon={<Users className="w-4 h-4" />} title="Registered" value={stats.total} color="slate" />
+          <StatCard icon={<Clock className="w-4 h-4" />} title="Waiting" value={stats.waiting} color="orange" />
+          <StatCard icon={<PlayCircle className="w-4 h-4" />} title="In Progress" value={stats.active} color="blue" />
+          <StatCard icon={<CheckCircle2 className="w-4 h-4" />} title="Completed" value={stats.done} color="green" />
+        </div>
+
+        <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
           {loading ? (
-            <div className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              Loading current queue...
-            </div>
-          ) : data.length === 0 ? (
-            <div className="p-12 text-center text-muted-foreground italic">No patient records found for this date.</div>
+            <div className="py-20 text-center text-slate-400">Syncing with server...</div>
           ) : (
-            <ScrollArea className="w-full whitespace-nowrap">
-              <div className="min-w-[850px]">
-                <Table className="table-fixed border-separate border-spacing-0 [&_tr:not(:last-child)_td]:border-b">
-                  <TableHeader>
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow
-                        key={headerGroup.id}
-                        className="hover:bg-transparent"
-                      >
-                        {headerGroup.headers.map((header) => {
-                          return (
-                            <TableHead
-                              key={header.id}
-                              colSpan={header.colSpan}
-                              className="relative h-12 border-y border-border bg-muted/30 px-3 text-left text-[11px] uppercase font-bold tracking-tight select-none first:border-l first:pl-5 last:border-r last:pr-5 sm:px-4 sm:first:pl-6 sm:last:pr-6"
-                            >
-                              {header.isPlaceholder
-                                ? null
-                                : flexRender(
-                                    header.column.columnDef.header,
-                                    header.getContext(),
-                                  )}
-                            </TableHead>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {table.getRowModel().rows?.length ? (
-                      table.getRowModel().rows.map((row) => (
-                        <TableRow
-                          key={row.id}
-                          className="border-0 hover:bg-muted/50 group"
-                        >
-                          {row.getVisibleCells().map((cell) => (
-                            <TableCell
-                              key={cell.id}
-                              className="px-3 py-3 text-sm first:pl-5 last:pr-5 sm:px-4 sm:first:pl-6 sm:last:pr-6"
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext(),
-                              )}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))
-                    ) : (
-                      <TableRow className="border-0">
-                        <TableCell
-                          colSpan={columns.length}
-                          className="h-24 px-4 text-center text-sm text-muted-foreground"
-                        >
-                          No active queue data.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <DataTable table={table} columnCount={5} emptyLabel="No patients found for this date." />
           )}
         </div>
-        <p className="mt-4 text-center text-[10px] text-muted-foreground uppercase tracking-widest sm:hidden">
-          ← Swipe to browse queue →
-        </p>
 
         <Dialog open={openEdit} onOpenChange={setOpenEdit}>
-          <DialogContent className="sm:max-w-[425px]">
+          <DialogContent className="max-w-xs">
             <DialogHeader>
-              <DialogTitle className="text-xl">Update Patient Status</DialogTitle>
+              <DialogTitle>Update Status</DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleUpdateStatus} className="flex flex-col gap-6 mt-4">
-              <div className="rounded-lg bg-muted p-4 border flex items-center justify-between">
-                <span className="text-sm font-medium">Current Status:</span>
-                <Badge variant="outline" className="uppercase">{currentStatus.replace("_", " ")}</Badge>
+            <form onSubmit={handleUpdateStatus} className="space-y-6 mt-4">
+              <div className="space-y-2">
+                {currentStatus === "waiting" && (
+                  <div className="flex flex-col gap-2">
+                    <StatusOption label="Begin Consultation" val="in-progress" current={selectedStatus} onSelect={setSelectedStatus} />
+                    <StatusOption label="Mark as Skipped" val="skipped" current={selectedStatus} onSelect={setSelectedStatus} />
+                  </div>
+                )}
+                {currentStatus === "in-progress" && (
+                  <StatusOption label="Finish Treatment" val="done" current={selectedStatus} onSelect={setSelectedStatus} />
+                )}
               </div>
-              
-              <div className="space-y-3">
-                <p className="text-sm font-semibold">Move to:</p>
-                <div className="grid gap-2">
-                  {getValidTransitions(currentStatus).map((s) => (
-                    <label 
-                      key={s} 
-                      className={cn(
-                        "flex items-center gap-3 p-3 rounded-md border cursor-pointer transition-colors",
-                        selectedStatus === s ? "bg-primary/5 border-primary ring-1 ring-primary/20" : "hover:bg-muted/50"
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="status"
-                        value={s}
-                        checked={selectedStatus === s}
-                        onChange={() => setSelectedStatus(s)}
-                        className="h-4 w-4 text-primary"
-                      />
-                      <span className="capitalize text-sm font-medium">{s.replace("-", " ")}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              
-              <div className="flex gap-2 justify-end mt-4">
-                <Button variant="ghost" type="button" onClick={() => setOpenEdit(false)}>Cancel</Button>
-                <Button type="submit" disabled={!selectedStatus}>Confirm Transition</Button>
+              <div className="flex gap-2">
+                <Button variant="ghost" className="flex-1" type="button" onClick={() => setOpenEdit(false)}>Cancel</Button>
+                <Button className="flex-1" type="submit" disabled={!selectedStatus}>Update</Button>
               </div>
             </form>
           </DialogContent>
         </Dialog>
       </div>
     </div>
+  );
+}
+
+function StatCard({ icon, title, value, color }: any) {
+  const colors: any = {
+    slate: "text-slate-600 border-l-slate-400",
+    orange: "text-orange-600 border-l-orange-400",
+    blue: "text-blue-600 border-l-blue-400",
+    green: "text-green-600 border-l-green-400"
+  };
+  return (
+    <Card className={`p-4 border-l-4 ${colors[color]} bg-white shadow-sm`}>
+      <div className="flex items-center gap-2 opacity-70 mb-1">
+        {icon} <span className="text-[10px] font-bold uppercase tracking-wider">{title}</span>
+      </div>
+      <div className="text-2xl font-bold text-slate-900">{value}</div>
+    </Card>
+  );
+}
+
+function StatusOption({ label, val, current, onSelect }: any) {
+  const active = current === val;
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(val)}
+      className={`w-full p-4 rounded-lg border text-sm font-medium transition-all text-left ${
+        active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-slate-50 border-slate-100"
+      }`}
+    >
+      {label}
+    </button>
   );
 }

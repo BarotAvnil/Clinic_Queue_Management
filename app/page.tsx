@@ -3,15 +3,14 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/navbar";
+import { isLoggedIn, clearSession } from "@/lib/api";
 
 export default function Home() {
   const router = useRouter();
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token || token === "undefined" || token === "null") {
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
+    if (!isLoggedIn()) {
+      clearSession();
       router.push("/login");
     } else {
       const userStr = localStorage.getItem("user");
@@ -31,7 +30,7 @@ export default function Home() {
     <div>
       <Navbar />
       <div className="max-w-5xl mx-auto p-6">
-        <p>Loading...</p>
+        <p className="text-slate-400 italic">Redirecting to dashboard...</p>
       </div>
     </div>
   );

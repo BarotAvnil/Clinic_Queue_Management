@@ -8,82 +8,11 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import {
-  type Column,
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  type SortingState,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import { ColumnDef } from "@tanstack/react-table";
+import { api, isLoggedIn, clearSession } from "@/lib/api";
+import { useDataTable, DataTable, SortableHeader } from "@/components/data-table";
 import * as React from "react";
 
-// --- SHADCN BLOCK START: Data Table Column Header ---
-type DataTableColumnHeaderProps<TData, TValue> = {
-  column: Column<TData, TValue>;
-  title: string;
-};
-
-const DataTableColumnHeader = <TData, TValue>({
-  column,
-  title,
-}: DataTableColumnHeaderProps<TData, TValue>) => {
-  const canSort = column.getCanSort();
-  const sorted = column.getIsSorted();
-
-  if (!canSort) {
-    return (
-      <span className="flex h-8 items-center text-xs font-medium text-foreground sm:text-sm">
-        {title}
-      </span>
-    );
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="flex h-8 items-center gap-2 px-0 text-xs font-medium text-foreground sm:text-sm"
-      onClick={() => column.toggleSorting(sorted === "asc")}
-    >
-      <span>{title}</span>
-      {sorted === "desc" ? (
-        <ArrowDown className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : sorted === "asc" ? (
-        <ArrowUp className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : (
-        <ChevronsUpDown className="h-3 w-3 opacity-50 sm:h-4 sm:w-4" />
-      )}
-    </Button>
-  );
-};
-// --- SHADCN BLOCK END ---
-
-type UseDataTableOptions<TData> = {
-  data: Array<TData>;
-  columns: Array<ColumnDef<TData, unknown>>;
-  getRowId?: (row: TData) => string;
-  initialSorting?: SortingState;
-};
-
-export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
-  const { data, columns, getRowId, initialSorting = [] } = options;
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
-
-  const table = useReactTable({
-    data,
-    columns,
-    getRowId,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
-
-  return { table, sorting, setSorting };
-}
 
 export default function Reports() {
   const [data, setData] = useState<any[]>([]);
@@ -105,41 +34,22 @@ export default function Reports() {
   };
 
   const fetchList = async () => {
-    setLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      if (!token || token === "undefined" || token === "null") {
-        localStorage.removeItem("token");
-        return router.push("/login");
-      }
-      const userStr = localStorage.getItem("user");
-      let currentUserRole = null;
-      if (userStr) {
-        currentUserRole = JSON.parse(userStr).role;
-      }
-      
-      if (currentUserRole !== "patient") {
-        return router.push("/"); 
-      }
+    if (!isLoggedIn()) {
+      clearSession();
+      return router.push("/login");
+    }
 
-      const res = await fetch("https://cmsback.sampaarsh.cloud/reports/my", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const json = await res.json();
-      if (res.ok) {
-        const list = json.data || json.result || json || [];
-        setData(Array.isArray(list) ? list : []);
-      } else {
-        if (res.status === 403) {
-          return router.push("/");
-        }
-        window.alert(json.error || "Failed to fetch");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    setLoading(true);
+    const { ok, data: list, error } = await api.get<any[]>("/reports/my");
+    
+    if (ok) {
+      setData(Array.isArray(list) ? list : []);
+    } else {
+      window.alert(error || "Failed to fetch reports");
     }
     setLoading(false);
   };
+
 
   useEffect(() => {
     fetchList();
@@ -148,33 +58,33 @@ export default function Reports() {
   const columns: ColumnDef<any>[] = [
     {
       accessorKey: "appointmentId",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Appt ID" />,
+      header: ({ column }) => <SortableHeader column={column} title="Appt ID" />,
       cell: ({ row }) => <span className="font-mono text-xs font-bold text-muted-foreground tabular-nums">#{row.original.appointment?.id || row.original.appointmentId || "N/A"}</span>,
       enableSorting: true,
     },
     {
       id: "visitDate",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Visit Date" />,
+      header: ({ column }) => <SortableHeader column={column} title="Visit Date" />,
       cell: ({ row }) => <span className="whitespace-nowrap">{formatDate(row.original.appointment?.appointmentDate || row.original.appointmentDate || row.original.createdAt)}</span>,
     },
     {
       accessorKey: "doctor.name",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Doctor" />,
+      header: ({ column }) => <SortableHeader column={column} title="Doctor" />,
       cell: ({ row }) => <div className="font-medium whitespace-nowrap">{row.original.doctor?.name || "N/A"}</div>,
     },
     {
       accessorKey: "diagnosis",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Diagnosis" />,
+      header: ({ column }) => <SortableHeader column={column} title="Diagnosis" />,
       cell: ({ row }) => <div className="font-semibold text-primary">{row.getValue("diagnosis")}</div>,
     },
     {
       accessorKey: "testRecommended",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Test Rec" />,
+      header: ({ column }) => <SortableHeader column={column} title="Test Rec" />,
       cell: ({ row }) => <div className="text-xs">{row.getValue("testRecommended") || "None"}</div>,
     },
     {
       accessorKey: "remarks",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Remarks" />,
+      header: ({ column }) => <SortableHeader column={column} title="Remarks" />,
       cell: ({ row }) => <div className="max-w-[150px] truncate text-xs text-muted-foreground italic">{row.getValue("remarks") || "No remarks"}</div>,
     }
   ];
@@ -182,8 +92,7 @@ export default function Reports() {
   const { table } = useDataTable({
     data,
     columns,
-    getRowId: (row) => row.id?.toString(),
-    initialSorting: [{ id: "appointmentId", desc: true }]
+    defaultSort: [{ id: "appointmentId", desc: true }]
   });
 
   return (
@@ -197,75 +106,11 @@ export default function Reports() {
           </div>
         </div>
 
-        <div className="w-full overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm">
+        <div className="bg-white rounded-xl border shadow-sm">
           {loading ? (
-            <div className="p-8 text-center text-muted-foreground">Loading reports...</div>
-          ) : data.length === 0 ? (
-            <div className="p-8 text-center text-muted-foreground">No records found.</div>
+            <div className="py-20 text-center text-muted-foreground italic">Fetching medical reports...</div>
           ) : (
-            <ScrollArea className="w-full whitespace-nowrap">
-              <div className="min-w-[800px]">
-                <Table className="table-fixed border-separate border-spacing-0 [&_tr:not(:last-child)_td]:border-b">
-                  <TableHeader>
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow
-                        key={headerGroup.id}
-                        className="hover:bg-transparent"
-                      >
-                        {headerGroup.headers.map((header) => {
-                          return (
-                            <TableHead
-                              key={header.id}
-                              colSpan={header.colSpan}
-                              className="relative h-12 border-y border-border bg-muted/50 px-3 text-left text-xs font-medium select-none first:border-l first:pl-3 last:border-r last:pr-3 sm:px-4 sm:text-sm sm:first:pl-5 sm:last:pr-5"
-                            >
-                              {header.isPlaceholder
-                                ? null
-                                : flexRender(
-                                    header.column.columnDef.header,
-                                    header.getContext(),
-                                  )}
-                            </TableHead>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {table.getRowModel().rows?.length ? (
-                      table.getRowModel().rows.map((row) => (
-                        <TableRow
-                          key={row.id}
-                          className="border-0 hover:bg-muted/50"
-                        >
-                          {row.getVisibleCells().map((cell) => (
-                            <TableCell
-                              key={cell.id}
-                              className="px-3 py-2 text-xs first:pl-3 last:pr-3 sm:px-4 sm:py-3 sm:text-sm sm:first:pl-5 sm:last:pr-5"
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext(),
-                              )}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))
-                    ) : (
-                      <TableRow className="border-0">
-                        <TableCell
-                          colSpan={columns.length}
-                          className="h-24 px-4 text-center text-sm text-muted-foreground"
-                        >
-                          No results.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <DataTable table={table} columnCount={6} emptyLabel="No medical records found." />
           )}
         </div>
         <p className="mt-2 text-center text-xs text-muted-foreground sm:hidden">

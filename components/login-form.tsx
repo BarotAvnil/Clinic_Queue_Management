@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 
+import { api } from "@/lib/api"
+
 export function LoginForm({
   className,
   ...props
@@ -37,29 +39,23 @@ export function LoginForm({
       return window.alert("Email and password are required.");
     }
     setLoading(true);
-    try {
-      const res = await fetch("https://cmsback.sampaarsh.cloud/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
-      });
-      const data = await res.json();
-      if (res.ok && data.token) {
-        localStorage.setItem("token", data.token);
-        localStorage.setItem("user", JSON.stringify(data.user));
+    
+    const { ok, data, error } = await api.post<any>("/auth/login", formData);
+    
+    if (ok && data.token) {
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
 
-        if (data.user.role === "admin") router.push("/admin/users");
-        else if (data.user.role === "doctor") router.push("/doctor/queue");
-        else if (data.user.role === "receptionist") router.push("/queue");
-        else router.push("/appointments");
-      } else {
-        window.alert(data.error || "Login failed.");
-      }
-    } catch (err) {
-      window.alert("Something went wrong. Try again.");
+      if (data.user.role === "admin") router.push("/admin/users");
+      else if (data.user.role === "doctor") router.push("/doctor/queue");
+      else if (data.user.role === "receptionist") router.push("/queue");
+      else router.push("/appointments");
+    } else {
+      window.alert(error || "Login failed.");
     }
     setLoading(false);
   };
+
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>

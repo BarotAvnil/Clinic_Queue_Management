@@ -6,541 +6,242 @@ import Navbar from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Users, Clock, PlayCircle, CheckCircle2 } from "lucide-react";
+import { ColumnDef } from "@tanstack/react-table";
 
-import {
-  type Column,
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  type SortingState,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronsUpDown, Users, Clock, PlayCircle, CheckCircle2 } from "lucide-react";
-import * as React from "react";
+import { api, isLoggedIn, clearSession } from "@/lib/api";
+import { QueueEntry, Medicine } from "@/lib/types";
+import { useDataTable, DataTable, SortableHeader } from "@/components/data-table";
 
-// --- SHADCN BLOCK START: Data Table Column Header ---
-type DataTableColumnHeaderProps<TData, TValue> = {
-  column: Column<TData, TValue>;
-  title: string;
-};
-
-const DataTableColumnHeader = <TData, TValue>({
-  column,
-  title,
-}: DataTableColumnHeaderProps<TData, TValue>) => {
-  const canSort = column.getCanSort();
-  const sorted = column.getIsSorted();
-
-  if (!canSort) {
-    return (
-      <span className="flex h-8 items-center text-xs font-medium text-foreground sm:text-sm">
-        {title}
-      </span>
-    );
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="flex h-8 items-center gap-2 px-0 text-xs font-medium text-foreground sm:text-sm"
-      onClick={() => column.toggleSorting(sorted === "asc")}
-    >
-      <span>{title}</span>
-      {sorted === "desc" ? (
-        <ArrowDown className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : sorted === "asc" ? (
-        <ArrowUp className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : (
-        <ChevronsUpDown className="h-3 w-3 opacity-50 sm:h-4 sm:w-4" />
-      )}
-    </Button>
-  );
-};
-// --- SHADCN BLOCK END ---
-
-type UseDataTableOptions<TData> = {
-  data: Array<TData>;
-  columns: Array<ColumnDef<TData, unknown>>;
-  getRowId?: (row: TData) => string;
-  initialSorting?: SortingState;
-};
-
-export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
-  const { data, columns, getRowId, initialSorting = [] } = options;
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
-
-  const table = useReactTable({
-    data,
-    columns,
-    getRowId,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
-
-  return { table, sorting, setSorting };
-}
-
-export default function DoctorQueue() {
-  const [data, setData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function DoctorWorkspace() {
+  const [data, setData] = useState<QueueEntry[]>([]);
+  const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  // Prescription dialog state
+
   const [openRx, setOpenRx] = useState(false);
-  const [rxApptId, setRxApptId] = useState<any>(null);
-  const [rxPatientName, setRxPatientName] = useState("");
-  const [medicines, setMedicines] = useState([{ name: "", dosage: "", duration: "" }]);
-  const [rxNotes, setRxNotes] = useState("");
-  const [rxLoading, setRxLoading] = useState(false);
-
-  // Report dialog state
+  const [rxForm, setRxForm] = useState({ apptId: 0, patientName: "", notes: "", medicines: [{ name: "", dosage: "", duration: "" }] });
+  
   const [openReport, setOpenReport] = useState(false);
-  const [reportApptId, setReportApptId] = useState<any>(null);
-  const [reportPatientName, setReportPatientName] = useState("");
-  const [reportForm, setReportForm] = useState({ diagnosis: "", testRecommended: "", remarks: "" });
-  const [reportLoading, setReportLoading] = useState(false);
+  const [reportForm, setReportForm] = useState({ apptId: 0, patientName: "", diagnosis: "", testRecommended: "", remarks: "" });
 
-  const fetchList = async () => {
+  useEffect(() => {
+    fetchQueue();
+  }, []);
+
+  const fetchQueue = async () => {
+    if (!isLoggedIn()) {
+      clearSession();
+      return router.push("/login");
+    }
     setLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      if (!token || token === "undefined" || token === "null") {
-        localStorage.removeItem("token");
-        return router.push("/login");
-      }
-      const res = await fetch("https://cmsback.sampaarsh.cloud/doctor/queue", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const json = await res.json();
-      if (res.ok) {
-        const list = json.data || json.result || json || [];
-        setData(Array.isArray(list) ? list : []);
-      } else {
-        window.alert(json.error || "Failed to fetch queue");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    const { ok, data: list } = await api.get<QueueEntry[]>("/doctor/queue");
+    if (ok) {
+      const normalized = (Array.isArray(list) ? list : []).map(item => ({
+        ...item,
+        status: (item.status?.replace("_", "-") || item.status) as any
+      }));
+      setData(normalized);
     }
     setLoading(false);
   };
 
-  const getStats = () => {
-    const stats = { total: 0, waiting: 0, inProgress: 0, completed: 0 };
-    data.forEach(item => {
-      stats.total++;
-      if (item.status === "waiting") stats.waiting++;
-      else if (item.status === "in_progress") stats.inProgress++;
-      else if (item.status === "done" || item.status === "skipped") stats.completed++;
+  const handlePrescription = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rxForm.medicines.some(m => !m.name)) return alert("Please specify medicine names.");
+
+    const { ok } = await api.post(`/prescriptions/${rxForm.apptId}`, { 
+      medicines: rxForm.medicines, 
+      notes: rxForm.notes 
     });
-    return stats;
+    
+    if (ok) {
+      alert("Prescription saved.");
+      setOpenRx(false);
+      fetchQueue();
+    }
   };
 
-  const stats = getStats();
-
-  useEffect(() => {
-    fetchList();
-  }, [router]);
-
-  // ---- Prescription ----
-  const openRxDialog = (item: any) => {
-    setRxApptId(item.appointmentId);
-    setRxPatientName(item.patientName);
-    setMedicines([{ name: "", dosage: "", duration: "" }]);
-    setRxNotes("");
-    setOpenRx(true);
-  };
-
-  const handleMedicineChange = (index: number, field: string, value: string) => {
-    const updated = medicines.map((m, i) => i === index ? { ...m, [field]: value } : m);
-    setMedicines(updated);
-  };
-
-  const addMedicineRow = () => {
-    setMedicines([...medicines, { name: "", dosage: "", duration: "" }]);
-  };
-
-  const removeMedicineRow = (index: number) => {
-    setMedicines(medicines.filter((_, i) => i !== index));
-  };
-
-  const handleAddPrescription = async (e: any) => {
+  const handleReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (medicines.some(m => !m.name || !m.dosage || !m.duration)) {
-      return window.alert("Fill in all medicine fields.");
+    if (!reportForm.diagnosis) return alert("Diagnosis is required.");
+
+    const { ok } = await api.post(`/reports/${reportForm.apptId}`, {
+      diagnosis: reportForm.diagnosis,
+      testRecommended: reportForm.testRecommended,
+      remarks: reportForm.remarks
+    });
+
+    if (ok) {
+      alert("Report saved.");
+      setOpenReport(false);
+      fetchQueue();
     }
-    setRxLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/prescriptions/${rxApptId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ medicines, notes: rxNotes }),
-      });
-      if (res.ok) {
-        window.alert("Prescription added successfully!");
-        setOpenRx(false);
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to add prescription");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
-    }
-    setRxLoading(false);
   };
 
-  // ---- Report ----
-  const openReportDialog = (item: any) => {
-    setReportApptId(item.appointmentId);
-    setReportPatientName(item.patientName);
-    setReportForm({ diagnosis: "", testRecommended: "", remarks: "" });
-    setOpenReport(true);
+  const stats = {
+    total: data.length,
+    waiting: data.filter(i => i.status === "waiting").length,
+    active: data.filter(i => i.status === "in-progress").length,
+    done: data.filter(i => i.status === "done").length
   };
 
-  const handleReportChange = (e: any) => {
-    setReportForm({ ...reportForm, [e.target.name]: e.target.value });
-  };
-
-  const handleAddReport = async (e: any) => {
-    e.preventDefault();
-    if (!reportForm.diagnosis) {
-      return window.alert("Diagnosis is required.");
-    }
-    setReportLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/reports/${reportApptId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(reportForm),
-      });
-      if (res.ok) {
-        window.alert("Report added successfully!");
-        setOpenReport(false);
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to add report");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
-    }
-    setReportLoading(false);
-  };
-
-  const columns: ColumnDef<any>[] = [
+  const columns: ColumnDef<QueueEntry>[] = [
     {
       accessorKey: "tokenNumber",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Token #" />,
-      cell: ({ row }) => <span className="font-bold text-lg">{row.getValue("tokenNumber")}</span>,
-      enableSorting: true,
+      header: ({ column }) => <SortableHeader column={column} title="Token" />,
+      cell: ({ row }) => <span className="font-bold text-lg">{row.original.tokenNumber}</span>,
     },
     {
-      accessorKey: "patientName",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Patient Name" />,
-      cell: ({ row }) => <div className="font-medium whitespace-nowrap">{row.getValue("patientName")}</div>,
-      enableSorting: true,
+      id: "patientName",
+      header: ({ column }) => <SortableHeader column={column} title="Patient" />,
+      cell: ({ row }) => <div className="font-medium">{row.original.patientName || "N/A"}</div>,
     },
     {
       accessorKey: "status",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+      header: "Status",
       cell: ({ row }) => {
-        const status = row.getValue("status") as string;
-        let variant: "default" | "secondary" | "destructive" | "outline" = "outline";
-        if (status === "waiting") variant = "secondary"; // Will restyle in globals.css if needed, or use default Shadcn badge styles
-        if (status === "in_progress") variant = "default";
-        if (status === "done") variant = "outline"; 
-        
+        const s = row.original.status;
         return (
-          <Badge variant={variant} className="uppercase whitespace-nowrap">
-            {status.replace("_", " ")}
+          <Badge variant={s === "in-progress" ? "default" : s === "waiting" ? "secondary" : "outline"} className="capitalize">
+            {s.replace("-", " ")}
           </Badge>
         );
       },
-      enableSorting: true,
-    },
-    {
-      accessorKey: "appointmentId",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Appt. ID" />,
-      cell: ({ row }) => <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{row.getValue("appointmentId")}</span>,
-      enableSorting: false,
     },
     {
       id: "actions",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Actions" />,
+      header: "Session Logs",
       cell: ({ row }) => {
-        const item = row.original;
+        const item: any = row.original;
+        if (item.status === "done" || item.status === "skipped") return <span className="text-xs italic text-slate-400">Treatment logged</span>;
+        
         return (
-          <div className="flex gap-2 flex-wrap whitespace-nowrap">
-            {item.status !== "done" && item.status !== "skipped" ? (
-              <>
-                <Button size="sm" variant="outline" onClick={() => openRxDialog(item)}>+ Prescription</Button>
-                <Button size="sm" variant="outline" onClick={() => openReportDialog(item)}>+ Report</Button>
-              </>
-            ) : (
-              <span className="text-xs text-muted-foreground italic">Record Finalized</span>
-            )}
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => {
+              setRxForm({ apptId: item.appointmentId, patientName: item.patientName, notes: "", medicines: [{ name: "", dosage: "", duration: "" }] });
+              setOpenRx(true);
+            }}>+ Prescription</Button>
+            <Button size="sm" variant="outline" onClick={() => {
+              setReportForm({ apptId: item.appointmentId, patientName: item.patientName, diagnosis: "", testRecommended: "", remarks: "" });
+              setOpenReport(true);
+            }}>+ Report</Button>
           </div>
         );
       },
-      enableSorting: false,
-    },
+    }
   ];
 
-  const { table } = useDataTable({
-    data: data,
-    columns,
-    getRowId: (row) => row.id?.toString(),
-  });
+  const { table } = useDataTable({ data, columns });
 
   return (
-    <div>
+    <div className="min-h-screen bg-slate-50/30 pb-20">
       <Navbar />
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl pb-24">
-        
-        {/* HEADER & STATISTICS */}
-        <div className="mb-8 mt-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div>
-              <h1 className="text-3xl font-bold tracking-tight">Doctor's Workspace</h1>
-              <p className="text-muted-foreground mt-1">Review your patient queue and document clinical findings.</p>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={fetchList} className="bg-card shadow-sm">
-                Refresh Queue
-              </Button>
-            </div>
+      <div className="container mx-auto px-4 max-w-6xl">
+        <div className="mb-8 mt-4 flex justify-between items-end">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">Physician Portal</h1>
+            <p className="text-slate-500 mt-1">Review active queue and document patient visits.</p>
           </div>
-
-          <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-            <Card className="p-4 border shadow-sm flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                <Users className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Today's Patients</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.total}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-yellow-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-yellow-600 mb-1">
-                <Clock className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Next in Line</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.waiting}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-blue-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-blue-600 mb-1">
-                <PlayCircle className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Currently Consulting</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.inProgress}</div>
-            </Card>
-            <Card className="p-4 border shadow-sm border-l-4 border-l-green-500 flex flex-col gap-1 transition-all hover:bg-muted/50">
-              <div className="flex items-center gap-2 text-green-600 mb-1">
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase tracking-wider">Consulted</span>
-              </div>
-              <div className="text-2xl font-bold">{stats.completed}</div>
-            </Card>
-          </div>
+          <Button variant="outline" size="sm" onClick={fetchQueue}>Refresh Queue</Button>
         </div>
 
-        <div className="w-full overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <StatCard icon={<Users className="w-4 h-4 text-slate-500" />} title="Total Cases" value={stats.total} />
+          <StatCard icon={<Clock className="w-4 h-4 text-orange-500" />} title="Next in Line" value={stats.waiting} border="border-l-orange-400" />
+          <StatCard icon={<PlayCircle className="w-4 h-4 text-blue-500" />} title="Currently Consulting" value={stats.active} border="border-l-blue-400" />
+          <StatCard icon={<CheckCircle2 className="w-4 h-4 text-green-500" />} title="Completed Today" value={stats.done} border="border-l-green-400" />
+        </div>
+
+        <div className="bg-white rounded-xl border-slate-200 border shadow-sm">
           {loading ? (
-            <div className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              Loading your patient queue...
-            </div>
-          ) : data.length === 0 ? (
-            <div className="p-12 text-center text-muted-foreground italic">No patients in the queue for today.</div>
+             <div className="py-20 text-center text-slate-400 italic">Updating workspace...</div>
           ) : (
-            <ScrollArea className="w-full whitespace-nowrap">
-              <div className="min-w-[850px]">
-                <Table className="table-fixed border-separate border-spacing-0 [&_tr:not(:last-child)_td]:border-b">
-                  <TableHeader>
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow
-                        key={headerGroup.id}
-                        className="hover:bg-transparent"
-                      >
-                        {headerGroup.headers.map((header) => {
-                          return (
-                            <TableHead
-                              key={header.id}
-                              colSpan={header.colSpan}
-                              className="relative h-12 border-y border-border bg-muted/30 px-3 text-left text-[11px] uppercase font-bold tracking-tight select-none first:border-l first:pl-5 last:border-r last:pr-5 sm:px-4 sm:first:pl-6 sm:last:pr-6"
-                            >
-                              {header.isPlaceholder
-                                ? null
-                                : flexRender(
-                                    header.column.columnDef.header,
-                                    header.getContext(),
-                                  )}
-                            </TableHead>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {table.getRowModel().rows?.length ? (
-                      table.getRowModel().rows.map((row) => (
-                        <TableRow
-                          key={row.id}
-                          className="border-0 hover:bg-muted/50 group"
-                        >
-                          {row.getVisibleCells().map((cell) => (
-                            <TableCell
-                              key={cell.id}
-                              className="px-3 py-3 text-sm first:pl-5 last:pr-5 sm:px-4 sm:first:pl-6 sm:last:pr-6"
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext(),
-                              )}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))
-                    ) : (
-                      <TableRow className="border-0">
-                        <TableCell
-                          colSpan={columns.length}
-                          className="h-24 px-4 text-center text-sm text-muted-foreground"
-                        >
-                          No results.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <DataTable table={table} columnCount={4} emptyLabel="No patients currently in your queue." />
           )}
         </div>
-        <p className="mt-4 text-center text-[10px] text-muted-foreground uppercase tracking-widest sm:hidden">
-          ← Swipe to browse patients →
-        </p>
 
-        {/* Add Prescription Dialog */}
+
         <Dialog open={openRx} onOpenChange={setOpenRx}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
-              <DialogTitle>Add Prescription — {rxPatientName}</DialogTitle>
+              <DialogTitle>New Prescription — {rxForm.patientName}</DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleAddPrescription} className="flex flex-col gap-4 mt-2">
-              <p className="text-xs text-gray-500">Appointment ID: {rxApptId}</p>
-
-              <div className="flex flex-col gap-3">
-                <div className="flex justify-between items-center">
-                  <p className="text-sm font-semibold">Medicines</p>
-                  <Button type="button" variant="outline" size="sm" onClick={addMedicineRow} className="h-7 text-xs">
-                    + Add Row
-                  </Button>
+            <form onSubmit={handlePrescription} className="space-y-6 mt-4">
+              <div className="space-y-4">
+                <div className="flex justify-between items-center bg-slate-50 p-2 rounded-lg">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Medications</span>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setRxForm(prev => ({ ...prev, medicines: [...prev.medicines, { name: "", dosage: "", duration: "" }] }))}>+ Add</Button>
                 </div>
-                {medicines.map((med, index) => (
-                  <div key={index} className="flex gap-2 items-center">
-                    <Input
-                      placeholder="Medicine"
-                      value={med.name}
-                      onChange={(e) => handleMedicineChange(index, "name", e.target.value)}
-                      className="flex-1"
-                    />
-                    <Input
-                      placeholder="Dosage"
-                      value={med.dosage}
-                      onChange={(e) => handleMedicineChange(index, "dosage", e.target.value)}
-                      className="w-24"
-                    />
-                    <Input
-                      placeholder="Duration"
-                      value={med.duration}
-                      onChange={(e) => handleMedicineChange(index, "duration", e.target.value)}
-                      className="w-24"
-                    />
-                    {medicines.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => removeMedicineRow(index)}
-                        className="text-red-500 hover:text-red-700 h-8 w-8 p-0"
-                      >
-                        ✕
-                      </Button>
+                {rxForm.medicines.map((m, i) => (
+                  <div key={i} className="flex gap-2">
+                    <Input placeholder="Medicine name" value={m.name} onChange={e => {
+                      const updated = [...rxForm.medicines];
+                      updated[i].name = e.target.value;
+                      setRxForm({...rxForm, medicines: updated});
+                    }} className="flex-1" />
+                    <Input placeholder="Dosage" value={m.dosage} onChange={e => {
+                      const updated = [...rxForm.medicines];
+                      updated[i].dosage = e.target.value;
+                      setRxForm({...rxForm, medicines: updated});
+                    }} className="w-24" />
+                    <Input placeholder="Duration" value={m.duration} onChange={e => {
+                      const updated = [...rxForm.medicines];
+                      updated[i].duration = e.target.value;
+                      setRxForm({...rxForm, medicines: updated});
+                    }} className="w-24" />
+                    {rxForm.medicines.length > 1 && (
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setRxForm({...rxForm, medicines: rxForm.medicines.filter((_, idx) => idx !== i)})}>✕</Button>
                     )}
                   </div>
                 ))}
               </div>
-
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Care Notes</p>
-                <Input
-                  name="notes"
-                  placeholder="e.g. After food"
-                  value={rxNotes}
-                  onChange={(e) => setRxNotes(e.target.value)}
-                />
+                <p className="text-sm font-semibold">Special Instructions</p>
+                <Input placeholder="e.g. Twice daily, after meals" value={rxForm.notes} onChange={e => setRxForm({...rxForm, notes: e.target.value})} />
               </div>
-              <Button type="submit" disabled={rxLoading}>
-                {rxLoading ? "Saving..." : "Save Prescription"}
-              </Button>
+              <Button type="submit" className="w-full">Sign & Save Prescription</Button>
             </form>
           </DialogContent>
         </Dialog>
 
-        {/* Add Report Dialog */}
+
         <Dialog open={openReport} onOpenChange={setOpenReport}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add Report — {reportPatientName}</DialogTitle>
+              <DialogTitle>Clinical Findings — {reportForm.patientName}</DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleAddReport} className="flex flex-col gap-4 mt-2">
-              <p className="text-xs text-gray-500">Appointment ID: {reportApptId}</p>
+            <form onSubmit={handleReport} className="space-y-4 mt-4">
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Diagnosis</p>
-                <Input
-                  name="diagnosis"
-                  placeholder="Primary Diagnosis (required)"
-                  value={reportForm.diagnosis}
-                  onChange={handleReportChange}
-                />
+                <p className="text-sm font-semibold">Primary Diagnosis</p>
+                <Input placeholder="Required" value={reportForm.diagnosis} onChange={e => setReportForm({...reportForm, diagnosis: e.target.value})} />
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Test Recommended</p>
-                <Input
-                  name="testRecommended"
-                  placeholder="e.g. Blood Test"
-                  value={reportForm.testRecommended}
-                  onChange={handleReportChange}
-                />
+                <p className="text-sm font-semibold">Recommended Tests</p>
+                <Input placeholder="e.g. CBC, Ultrasound" value={reportForm.testRecommended} onChange={e => setReportForm({...reportForm, testRecommended: e.target.value})} />
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Remarks</p>
-                <Input
-                  name="remarks"
-                  placeholder="Remarks"
-                  value={reportForm.remarks}
-                  onChange={handleReportChange}
-                />
+                <p className="text-sm font-semibold">General Remarks</p>
+                <Input value={reportForm.remarks} onChange={e => setReportForm({...reportForm, remarks: e.target.value})} />
               </div>
-              <Button type="submit" disabled={reportLoading}>
-                {reportLoading ? "Saving..." : "Save Report"}
-              </Button>
+              <Button type="submit" className="w-full">Submit Medical Report</Button>
             </form>
           </DialogContent>
         </Dialog>
       </div>
     </div>
+  );
+}
+
+function StatCard({ icon, title, value, border = "" }: any) {
+  return (
+    <Card className={`p-5 flex flex-col gap-1 bg-white shadow-sm border ${border}`}>
+      <div className="flex items-center gap-2 text-slate-400 mb-1">
+        {icon} <span className="text-[10px] font-bold uppercase tracking-widest">{title}</span>
+      </div>
+      <div className="text-3xl font-bold text-slate-800">{value}</div>
+    </Card>
   );
 }

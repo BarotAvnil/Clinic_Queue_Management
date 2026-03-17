@@ -12,82 +12,11 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-import {
-  type Column,
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  type SortingState,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import { ColumnDef } from "@tanstack/react-table";
+import { api, isLoggedIn, clearSession } from "@/lib/api";
+import { useDataTable, DataTable, SortableHeader } from "@/components/data-table";
 import * as React from "react";
 
-// --- SHADCN BLOCK START: Data Table Column Header ---
-type DataTableColumnHeaderProps<TData, TValue> = {
-  column: Column<TData, TValue>;
-  title: string;
-};
-
-const DataTableColumnHeader = <TData, TValue>({
-  column,
-  title,
-}: DataTableColumnHeaderProps<TData, TValue>) => {
-  const canSort = column.getCanSort();
-  const sorted = column.getIsSorted();
-
-  if (!canSort) {
-    return (
-      <span className="flex h-8 items-center text-xs font-medium text-foreground sm:text-sm">
-        {title}
-      </span>
-    );
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="flex h-8 items-center gap-2 px-0 text-xs font-medium text-foreground sm:text-sm"
-      onClick={() => column.toggleSorting(sorted === "asc")}
-    >
-      <span>{title}</span>
-      {sorted === "desc" ? (
-        <ArrowDown className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : sorted === "asc" ? (
-        <ArrowUp className="h-3 w-3 sm:h-4 sm:w-4" />
-      ) : (
-        <ChevronsUpDown className="h-3 w-3 opacity-50 sm:h-4 sm:w-4" />
-      )}
-    </Button>
-  );
-};
-// --- SHADCN BLOCK END ---
-
-type UseDataTableOptions<TData> = {
-  data: Array<TData>;
-  columns: Array<ColumnDef<TData, unknown>>;
-  getRowId?: (row: TData) => string;
-  initialSorting?: SortingState;
-};
-
-export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
-  const { data, columns, getRowId, initialSorting = [] } = options;
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
-
-  const table = useReactTable({
-    data,
-    columns,
-    getRowId,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
-
-  return { table, sorting, setSorting };
-}
 
 export default function Appointments() {
   const [data, setData] = useState<any[]>([]);
@@ -98,6 +27,7 @@ export default function Appointments() {
   const [detailsData, setDetailsData] = useState<any>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const router = useRouter();
+
   
   const formatDate = (dateStr: string) => {
     if (!dateStr || dateStr === "N/A") return "N/A";
@@ -145,28 +75,22 @@ export default function Appointments() {
   }
 
   const fetchList = async () => {
+    if (!isLoggedIn()) {
+      clearSession();
+      return router.push("/login");
+    }
+
     setLoading(true);
-    try {
-      const token = localStorage.getItem("token");
-      if (!token || token === "undefined" || token === "null") {
-        localStorage.removeItem("token");
-        return router.push("/login");
-      }
-      const res = await fetch("https://cmsback.sampaarsh.cloud/appointments/my", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const json = await res.json();
-      if (res.ok) {
-        const list = json.data || json.result || json || [];
-        setData(Array.isArray(list) ? list : []);
-      } else {
-        window.alert(json.error || "Failed to fetch");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    const { ok, data: list, error } = await api.get<any[]>("/appointments/my");
+    
+    if (ok) {
+      setData(Array.isArray(list) ? list : []);
+    } else {
+      window.alert(error || "Failed to fetch appointments");
     }
     setLoading(false);
   };
+
 
   useEffect(() => {
     fetchList();
@@ -174,45 +98,26 @@ export default function Appointments() {
 
   const handleChange = (e: any) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
-  const handleCreate = async (e: any) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch("https://cmsback.sampaarsh.cloud/appointments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(formData),
-      });
-      if (res.ok) {
-        setOpenCreate(false);
-        setFormData({ appointmentDate: "", timeSlot: "" });
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to create");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
+    const { ok, error } = await api.post("/appointments", formData);
+    if (ok) {
+      setOpenCreate(false);
+      setFormData({ appointmentDate: "", timeSlot: "" });
+      fetchList();
+    } else {
+      window.alert(error || "Failed to book appointment");
     }
   };
 
   const handleViewDetails = async (id: any) => {
     setDetailsLoading(true);
     setOpenDetails(true);
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/appointments/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setDetailsData(json);
-      } else {
-        window.alert("Failed to fetch details");
-        setOpenDetails(false);
-      }
-    } catch (e) {
-      window.alert("Something went wrong.");
+    const { ok, data: json, error } = await api.get<any>(`/appointments/${id}`);
+    if (ok && json) {
+      setDetailsData(json);
+    } else {
+      window.alert(error || "Failed to fetch details");
       setOpenDetails(false);
     }
     setDetailsLoading(false);
@@ -221,19 +126,19 @@ export default function Appointments() {
   const columns: ColumnDef<any>[] = [
     {
       accessorKey: "appointmentDate",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
+      header: ({ column }) => <SortableHeader column={column} title="Date" />,
       cell: ({ row }) => <span className="font-medium whitespace-nowrap">{formatDate(row.getValue("appointmentDate"))}</span>,
       enableSorting: true,
     },
     {
       accessorKey: "timeSlot",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Time Slot" />,
+      header: ({ column }) => <SortableHeader column={column} title="Time Slot" />,
       cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.getValue("timeSlot")}</span>,
       enableSorting: true,
     },
     {
       accessorKey: "status",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+      header: ({ column }) => <SortableHeader column={column} title="Status" />,
       cell: ({ row }) => {
         const status = row.getValue("status") as string;
         let variant: "default" | "secondary" | "destructive" | "outline" = "outline";
@@ -250,7 +155,7 @@ export default function Appointments() {
     },
     {
       accessorKey: "queueEntry",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Queue Token" />,
+      header: ({ column }) => <SortableHeader column={column} title="Queue Token" />,
       cell: ({ row }) => {
         const queueEntry: any = row.getValue("queueEntry");
         return (
@@ -263,19 +168,19 @@ export default function Appointments() {
     },
     {
       accessorKey: "clinicId",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Clinic ID" />,
+      header: ({ column }) => <SortableHeader column={column} title="Clinic ID" />,
       cell: ({ row }) => <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{row.getValue("clinicId")}</span>,
       enableSorting: false,
     },
     {
       accessorKey: "createdAt",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Booked On" />,
+      header: ({ column }) => <SortableHeader column={column} title="Booked On" />,
       cell: ({ row }) => <span className="text-xs text-muted-foreground whitespace-nowrap">{formatDateTime(row.getValue("createdAt"))}</span>,
       enableSorting: true,
     },
     {
       id: "actions",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Actions" />,
+      header: "Actions",
       cell: ({ row }) => {
         return (
           <Button variant="outline" size="sm" onClick={() => handleViewDetails(row.original.id)}>
@@ -288,10 +193,9 @@ export default function Appointments() {
   ];
 
   const { table } = useDataTable({
-    data: data,
+    data,
     columns,
-    getRowId: (row) => row.id?.toString(),
-    initialSorting: [{ id: "createdAt", desc: true }]
+    defaultSort: [{ id: "createdAt", desc: true }]
   });
 
   return (
@@ -337,76 +241,11 @@ export default function Appointments() {
           </Dialog>
         </div>
 
-        <div className="w-full overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm">
+        <div className="bg-white rounded-xl border shadow-sm">
           {loading ? (
-            <div className="p-8 text-center text-muted-foreground">Loading appointments...</div>
-          ) : data.length === 0 ? (
-            <div className="p-8 text-center text-muted-foreground">No records found.</div>
+            <div className="p-20 text-center text-muted-foreground italic">Syncing appointments...</div>
           ) : (
-            <ScrollArea className="w-full whitespace-nowrap">
-              <div className="min-w-[800px]">
-                <Table className="table-fixed border-separate border-spacing-0 [&_tr:not(:last-child)_td]:border-b">
-                  <TableHeader>
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow
-                        key={headerGroup.id}
-                        className="hover:bg-transparent"
-                      >
-                        {headerGroup.headers.map((header) => {
-                          return (
-                            <TableHead
-                              key={header.id}
-                              colSpan={header.colSpan}
-                              className="relative h-12 border-y border-border bg-muted/50 px-3 text-left text-xs font-medium select-none first:border-l first:pl-3 last:border-r last:pr-3 sm:px-4 sm:text-sm sm:first:pl-5 sm:last:pr-5"
-                            >
-                              {header.isPlaceholder
-                                ? null
-                                : flexRender(
-                                    header.column.columnDef.header,
-                                    header.getContext(),
-                                  )}
-                            </TableHead>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {table.getRowModel().rows?.length ? (
-                      table.getRowModel().rows.map((row) => (
-                        <TableRow
-                          key={row.id}
-                          data-state={row.getIsSelected() && "selected"}
-                          className="border-0 hover:bg-muted/50"
-                        >
-                          {row.getVisibleCells().map((cell) => (
-                            <TableCell
-                              key={cell.id}
-                              className="px-3 py-2 text-xs first:pl-3 last:pr-3 sm:px-4 sm:py-3 sm:text-sm sm:first:pl-5 sm:last:pr-5"
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext(),
-                              )}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))
-                    ) : (
-                      <TableRow className="border-0">
-                        <TableCell
-                          colSpan={columns.length}
-                          className="h-24 px-4 text-center text-sm text-muted-foreground"
-                        >
-                          No results.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <DataTable table={table} columnCount={7} emptyLabel="No appointment records found." />
           )}
         </div>
         <p className="mt-2 text-center text-xs text-muted-foreground sm:hidden">
