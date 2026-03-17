@@ -4,25 +4,124 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/navbar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card } from "@/components/ui/card";
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+
+import {
+  type Column,
+  type ColumnDef,
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  type SortingState,
+  useReactTable,
+} from "@tanstack/react-table";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import * as React from "react";
+
+// --- SHADCN BLOCK START: Data Table Column Header ---
+type DataTableColumnHeaderProps<TData, TValue> = {
+  column: Column<TData, TValue>;
+  title: string;
+};
+
+const DataTableColumnHeader = <TData, TValue>({
+  column,
+  title,
+}: DataTableColumnHeaderProps<TData, TValue>) => {
+  const canSort = column.getCanSort();
+  const sorted = column.getIsSorted();
+
+  if (!canSort) {
+    return (
+      <span className="flex h-8 items-center text-xs font-medium text-foreground sm:text-sm">
+        {title}
+      </span>
+    );
+  }
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="flex h-8 items-center gap-2 px-0 text-xs font-medium text-foreground sm:text-sm"
+      onClick={() => column.toggleSorting(sorted === "asc")}
+    >
+      <span>{title}</span>
+      {sorted === "desc" ? (
+        <ArrowDown className="h-3 w-3 sm:h-4 sm:w-4" />
+      ) : sorted === "asc" ? (
+        <ArrowUp className="h-3 w-3 sm:h-4 sm:w-4" />
+      ) : (
+        <ChevronsUpDown className="h-3 w-3 opacity-50 sm:h-4 sm:w-4" />
+      )}
+    </Button>
+  );
+};
+// --- SHADCN BLOCK END ---
+
+type UseDataTableOptions<TData> = {
+  data: Array<TData>;
+  columns: Array<ColumnDef<TData, unknown>>;
+  getRowId?: (row: TData) => string;
+  initialSorting?: SortingState;
+};
+
+export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
+  const { data, columns, getRowId, initialSorting = [] } = options;
+  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
+
+  const table = useReactTable({
+    data,
+    columns,
+    getRowId,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+
+  return { table, sorting, setSorting };
+}
 
 export default function Reports() {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openCreate, setOpenCreate] = useState(false);
-  const [openEdit, setOpenEdit] = useState(false);
-  const [formData, setFormData] = useState({ appointmentId: "", diagnosis: "", testRecommended: "", remarks: "" });
-  const [editId, setEditId] = useState<any>(null);
   const router = useRouter();
+  
+  const formatDate = (dateStr: string) => {
+    if (!dateStr || dateStr === "N/A") return "N/A";
+    try {
+      const date = new Date(dateStr);
+      return date.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+    } catch (e) {
+      return dateStr;
+    }
+  };
 
   const fetchList = async () => {
     setLoading(true);
     try {
       const token = localStorage.getItem("token");
-      if (!token) return router.push("/login");
+      if (!token || token === "undefined" || token === "null") {
+        localStorage.removeItem("token");
+        return router.push("/login");
+      }
+      const userStr = localStorage.getItem("user");
+      let currentUserRole = null;
+      if (userStr) {
+        currentUserRole = JSON.parse(userStr).role;
+      }
+      
+      if (currentUserRole !== "patient") {
+        return router.push("/"); 
+      }
+
       const res = await fetch("https://cmsback.sampaarsh.cloud/reports/my", {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -31,6 +130,9 @@ export default function Reports() {
         const list = json.data || json.result || json || [];
         setData(Array.isArray(list) ? list : []);
       } else {
+        if (res.status === 403) {
+          return router.push("/");
+        }
         window.alert(json.error || "Failed to fetch");
       }
     } catch (e) {
@@ -43,161 +145,132 @@ export default function Reports() {
     fetchList();
   }, [router]);
 
-  const handleChange = (e: any) => setFormData({ ...formData, [e.target.name]: e.target.value });
-
-  const handleCreate = async (e: any) => {
-    e.preventDefault();
-    if (!formData.appointmentId || !formData.diagnosis) {
-      return window.alert("Appointment ID and diagnosis are required");
+  const columns: ColumnDef<any>[] = [
+    {
+      accessorKey: "appointmentId",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Appt ID" />,
+      cell: ({ row }) => <span className="font-mono text-xs font-bold text-muted-foreground tabular-nums">#{row.original.appointment?.id || row.original.appointmentId || "N/A"}</span>,
+      enableSorting: true,
+    },
+    {
+      id: "visitDate",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Visit Date" />,
+      cell: ({ row }) => <span className="whitespace-nowrap">{formatDate(row.original.appointment?.appointmentDate || row.original.appointmentDate || row.original.createdAt)}</span>,
+    },
+    {
+      accessorKey: "doctor.name",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Doctor" />,
+      cell: ({ row }) => <div className="font-medium whitespace-nowrap">{row.original.doctor?.name || "N/A"}</div>,
+    },
+    {
+      accessorKey: "diagnosis",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Diagnosis" />,
+      cell: ({ row }) => <div className="font-semibold text-primary">{row.getValue("diagnosis")}</div>,
+    },
+    {
+      accessorKey: "testRecommended",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Test Rec" />,
+      cell: ({ row }) => <div className="text-xs">{row.getValue("testRecommended") || "None"}</div>,
+    },
+    {
+      accessorKey: "remarks",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Remarks" />,
+      cell: ({ row }) => <div className="max-w-[150px] truncate text-xs text-muted-foreground italic">{row.getValue("remarks") || "No remarks"}</div>,
     }
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/reports/${formData.appointmentId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          diagnosis: formData.diagnosis,
-          testRecommended: formData.testRecommended,
-          remarks: formData.remarks
-        }),
-      });
-      if (res.ok) {
-        setOpenCreate(false);
-        setFormData({ appointmentId: "", diagnosis: "", testRecommended: "", remarks: "" });
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to create report");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
-    }
-  };
+  ];
 
-  const openEditDialog = (item: any) => {
-    setEditId(item.id);
-    setFormData({ 
-      appointmentId: item.appointment?.id || "", 
-      diagnosis: item.diagnosis || "", 
-      testRecommended: item.testRecommended || "", 
-      remarks: item.remarks || "" 
-    });
-    setOpenEdit(true);
-  };
-
-  const handleEdit = async (e: any) => {
-    e.preventDefault();
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/reports/${editId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ diagnosis: formData.diagnosis, testRecommended: formData.testRecommended, remarks: formData.remarks }),
-      });
-      if (res.ok) {
-        setOpenEdit(false);
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to update");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
-    }
-  };
-
-  const handleDelete = async (id: any) => {
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`https://cmsback.sampaarsh.cloud/reports/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        fetchList();
-      } else {
-        const err = await res.json();
-        window.alert(err.error || "Failed to delete");
-      }
-    } catch (e) {
-      window.alert("Something went wrong. Try again.");
-    }
-  };
+  const { table } = useDataTable({
+    data,
+    columns,
+    getRowId: (row) => row.id?.toString(),
+    initialSorting: [{ id: "appointmentId", desc: true }]
+  });
 
   return (
     <div>
       <Navbar />
-      <div className="max-w-5xl mx-auto p-6">
-        <div className="flex justify-between items-center mb-4">
-          <h1 className="text-2xl font-bold">Reports</h1>
-          <Dialog open={openCreate} onOpenChange={setOpenCreate}>
-            <DialogTrigger asChild>
-              <Button>Create Report</Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Add Report (Doctor Action)</DialogTitle>
-              </DialogHeader>
-              <form onSubmit={handleCreate} className="flex flex-col gap-4 mt-4">
-                <Input name="appointmentId" placeholder="Appointment ID" value={formData.appointmentId} onChange={handleChange} />
-                <Input name="diagnosis" placeholder="Diagnosis" value={formData.diagnosis} onChange={handleChange} />
-                <Input name="testRecommended" placeholder="Test Recommended" value={formData.testRecommended} onChange={handleChange} />
-                <Input name="remarks" placeholder="Remarks" value={formData.remarks} onChange={handleChange} />
-                <Button type="submit">Submit</Button>
-              </form>
-            </DialogContent>
-          </Dialog>
+      <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl pb-24">
+        <div className="mb-8 text-left flex justify-between items-end">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight">Medical Reports</h2>
+            <p className="mt-2 text-muted-foreground">Digital overview of your diagnoses and test results.</p>
+          </div>
         </div>
 
-        <Card className="p-6 border rounded shadow-sm">
+        <div className="w-full overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm">
           {loading ? (
-            <p>Loading...</p>
+            <div className="p-8 text-center text-muted-foreground">Loading reports...</div>
           ) : data.length === 0 ? (
-            <p className="p-4 text-center">No records found.</p>
+            <div className="p-8 text-center text-muted-foreground">No records found.</div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>ID</TableHead>
-                  <TableHead>Doctor Name</TableHead>
-                  <TableHead>Diagnosis</TableHead>
-                  <TableHead>Test Rec</TableHead>
-                  <TableHead>Remarks</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.map((item: any) => (
-                  <TableRow key={item.id}>
-                    <TableCell>{item.id}</TableCell>
-                    <TableCell>{item.doctor?.name || "N/A"}</TableCell>
-                    <TableCell>{item.diagnosis}</TableCell>
-                    <TableCell>{item.testRecommended}</TableCell>
-                    <TableCell>{item.remarks}</TableCell>
-                    <TableCell className="flex gap-2">
-                      <Button variant="outline" size="sm" onClick={() => openEditDialog(item)}>Edit</Button>
-                      <Button variant="destructive" size="sm" onClick={() => handleDelete(item.id)}>Delete</Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollArea className="w-full whitespace-nowrap">
+              <div className="min-w-[800px]">
+                <Table className="table-fixed border-separate border-spacing-0 [&_tr:not(:last-child)_td]:border-b">
+                  <TableHeader>
+                    {table.getHeaderGroups().map((headerGroup) => (
+                      <TableRow
+                        key={headerGroup.id}
+                        className="hover:bg-transparent"
+                      >
+                        {headerGroup.headers.map((header) => {
+                          return (
+                            <TableHead
+                              key={header.id}
+                              colSpan={header.colSpan}
+                              className="relative h-12 border-y border-border bg-muted/50 px-3 text-left text-xs font-medium select-none first:border-l first:pl-3 last:border-r last:pr-3 sm:px-4 sm:text-sm sm:first:pl-5 sm:last:pr-5"
+                            >
+                              {header.isPlaceholder
+                                ? null
+                                : flexRender(
+                                    header.column.columnDef.header,
+                                    header.getContext(),
+                                  )}
+                            </TableHead>
+                          );
+                        })}
+                      </TableRow>
+                    ))}
+                  </TableHeader>
+                  <TableBody>
+                    {table.getRowModel().rows?.length ? (
+                      table.getRowModel().rows.map((row) => (
+                        <TableRow
+                          key={row.id}
+                          className="border-0 hover:bg-muted/50"
+                        >
+                          {row.getVisibleCells().map((cell) => (
+                            <TableCell
+                              key={cell.id}
+                              className="px-3 py-2 text-xs first:pl-3 last:pr-3 sm:px-4 sm:py-3 sm:text-sm sm:first:pl-5 sm:last:pr-5"
+                            >
+                              {flexRender(
+                                cell.column.columnDef.cell,
+                                cell.getContext(),
+                              )}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))
+                    ) : (
+                      <TableRow className="border-0">
+                        <TableCell
+                          colSpan={columns.length}
+                          className="h-24 px-4 text-center text-sm text-muted-foreground"
+                        >
+                          No results.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <ScrollBar orientation="horizontal" />
+            </ScrollArea>
           )}
-        </Card>
-
-        <Dialog open={openEdit} onOpenChange={setOpenEdit}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Edit Report</DialogTitle>
-            </DialogHeader>
-            <form onSubmit={handleEdit} className="flex flex-col gap-4 mt-4">
-              <Input name="diagnosis" placeholder="Diagnosis" value={formData.diagnosis} onChange={handleChange} />
-              <Input name="testRecommended" placeholder="Test Recommended" value={formData.testRecommended} onChange={handleChange} />
-              <Input name="remarks" placeholder="Remarks" value={formData.remarks} onChange={handleChange} />
-              <Button type="submit">Update</Button>
-            </form>
-          </DialogContent>
-        </Dialog>
+        </div>
+        <p className="mt-2 text-center text-xs text-muted-foreground sm:hidden">
+          ← Swipe to see more →
+        </p>
       </div>
     </div>
   );

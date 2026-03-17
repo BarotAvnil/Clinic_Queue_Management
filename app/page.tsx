@@ -9,10 +9,21 @@ export default function Home() {
 
   useEffect(() => {
     const token = localStorage.getItem("token");
-    if (!token) {
+    if (!token || token === "undefined" || token === "null") {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
       router.push("/login");
     } else {
-      router.push("/appointments");
+      const userStr = localStorage.getItem("user");
+      if (userStr) {
+        const user = JSON.parse(userStr);
+        if (user.role === "admin") router.push("/admin/users");
+        else if (user.role === "doctor") router.push("/doctor/queue");
+        else if (user.role === "receptionist") router.push("/queue");
+        else router.push("/appointments");
+      } else {
+        router.push("/appointments");
+      }
     }
   }, [router]);
 
